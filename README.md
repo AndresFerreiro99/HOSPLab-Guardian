@@ -724,3 +724,49 @@ Lo siguiente que quiero hacer es:
 - Valorar la posibilidad de generar informes en otros formatos, además de TXT.
 - Estudiar cómo relacionar los resultados de Guardian con las alertas de Zabbix.
 - Continuar documentando los avances en GitHub y en la memoria del TFG.
+
+---
+
+## Integración de HOSPLab Guardian v1.4 con Zabbix
+
+He actualizado HOSPLab Guardian a la versión 1.4 para integrar la herramienta de diagnóstico desarrollada en PowerShell con el servidor de monitorización Zabbix 7.0.
+
+Para realizar esta integración he utilizado la API de Zabbix, creando un usuario específico llamado `guardian_api`, con permisos de lectura sobre los equipos Windows del laboratorio y un token de autenticación.
+
+De esta forma, Guardian puede consultar las incidencias activas detectadas por Zabbix sin modificar su configuración.
+
+### Prueba de integración con Zabbix
+
+He ejecutado Guardian v1.4 desde el equipo W11-CL01 y he comprobado que puede conectarse correctamente al servidor Zabbix (10.10.10.30).
+
+Durante la prueba, Guardian ha detectado cuatro incidencias activas relacionadas con los servicios AppXSvc, UALSVC e InventorySvc.
+
+Además, la herramienta ha mantenido las comprobaciones anteriores de conectividad, resolución DNS, servicios del dominio y acceso a recursos compartidos SMB.
+
+El resultado final del diagnóstico ha sido:
+
+- Comprobaciones correctas: 4
+- Alertas: 8
+- Errores: 0
+
+Las alertas incluyen las incidencias recuperadas de Zabbix y las comprobaciones de servicios que no se han podido realizar por falta de permisos.
+
+### Evidencia de ejecución en PowerShell
+
+En la siguiente captura se puede observar la ejecución de Guardian v1.4, la consulta de incidencias de Zabbix y el resultado final del diagnóstico.
+
+![Guardian v1.4 integrado con Zabbix](docs/capturas/HOSPLab_Guardian_v1.4_Zabbix_PowerShell.png)
+
+### Generación del informe automático
+
+También he comprobado que Guardian incorpora las incidencias de Zabbix al informe TXT generado automáticamente.
+
+El informe incluye el nombre de las incidencias, su gravedad, la fecha de detección y el resumen general del diagnóstico.
+
+![Informe de Guardian v1.4 con incidencias de Zabbix](docs/capturas/HOSPLab_Guardian_v1.4_Zabbix_Informe.png)
+
+### Resultado de la prueba
+
+La prueba ha sido satisfactoria. Guardian v1.4 ha conseguido consultar las incidencias activas de Zabbix y mostrarlas tanto en PowerShell como en el informe TXT.
+
+Con esta integración he conseguido combinar la monitorización de Zabbix con las comprobaciones de diagnóstico de Guardian, facilitando la consulta de incidencias desde una única herramienta.
