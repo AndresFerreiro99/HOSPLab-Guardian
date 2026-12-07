@@ -1,4 +1,3 @@
-
 # HOSPLab Guardian
 
 Este repositorio lo voy a utilizar para ir guardando y documentando mi proyecto de TFG de ASIR.
@@ -559,13 +558,169 @@ En las tres pruebas he comprobado cómo responde Guardian cuando aparece el prob
 
 Las capturas de las pruebas están guardadas en `docs/capturas` y el código de Guardian se encuentra en `scripts/Guardian.ps1`.
 
+## Avances del proyecto 
+
+### Preparación del servidor Ubuntu para la monitorización
+
+Después de terminar las primeras versiones de Guardian y las tres incidencias simuladas, he continuado con la parte de monitorización del laboratorio.
+
+Hasta ahora podía ejecutar Guardian desde Windows 11 para comprobar la conexión con el servidor, la resolución DNS, los servicios del dominio y el acceso a los recursos compartidos. Sin embargo, tenía que lanzar el script manualmente para saber qué estaba ocurriendo.
+
+Para complementar esta herramienta he preparado una tercera máquina virtual en VirtualBox con Ubuntu Server. Su función es alojar Zabbix y comprobar de forma periódica el estado de las máquinas Windows del hospital simulado.
+
+De esta manera separo dos funciones: Zabbix se encarga de detectar y registrar incidencias de forma continua, mientras que Guardian sirve para realizar comprobaciones de diagnóstico desde el puesto del técnico.
+
+El entorno de monitorización se compone de estos equipos:
+
+| Equipo | Sistema operativo | Función |
+|---|---|---|
+| SRV-AD01 | Windows Server | Controlador de dominio, DNS y carpetas compartidas |
+| W11-CL01 | Windows 11 | Equipo cliente unido al dominio y ejecución de Guardian |
+| Servidor Zabbix | Ubuntu Server | Monitorización y registro de incidencias |
+
+La máquina Ubuntu está funcionando y puedo acceder a la interfaz web de Zabbix. Los valores exactos de RAM, disco, adaptadores de red y los pasos concretos de la instalación de Ubuntu quedan pendientes de completar con la configuración utilizada realmente en VirtualBox.
+
+### Instalación y puesta en marcha de Zabbix 7.0
+
+Una vez preparado Ubuntu Server, he instalado y puesto en funcionamiento Zabbix 7.0. El objetivo es tener un panel desde el que consultar la disponibilidad de los equipos, recibir avisos cuando se detecte un fallo y comprobar si el problema se recupera.
+
+Desde la interfaz web he accedido a los apartados de **Recopilación de datos → Equipos** y **Monitorización → Problemas**. El primero permite consultar los equipos incorporados y su disponibilidad; el segundo muestra las incidencias detectadas y su estado.
+
+En Windows 11 he utilizado **Zabbix Agent 2**, que permite al servidor de monitorización obtener información del equipo. Antes de realizar las pruebas comprobé que el agente estaba funcionando y que su tipo de inicio era automático.
+
+También he comprobado que Zabbix tiene configuradas comprobaciones sobre servicios de Windows Server, ya que ha sido capaz de detectar una parada controlada del servicio Spooler.
+
+No he incluido comandos de instalación de paquetes, creación de base de datos ni configuración interna de Zabbix porque no aparecen en los apuntes que estoy utilizando para actualizar este README. Prefiero incorporarlos después de contrastarlos con los pasos que ejecuté en la máquina, en lugar de documentar comandos genéricos como si fueran los que utilicé.
+
+### Primera prueba de monitorización: parada del servicio Spooler
+
+Para comprobar que Zabbix detecta la caída de un servicio concreto, he realizado una primera incidencia simulada en `SRV-AD01`.
+
+He elegido **Spooler**, el servicio de cola de impresión de Windows. Es una prueba útil porque permite provocar una incidencia sin apagar el servidor ni detener Active Directory o DNS.
+
+#### Comprobación inicial
+
+Desde PowerShell con permisos de administrador consulté el estado del servicio:
+
+```powershell
+Get-Service -Name Spooler | Select-Object Name, Status, StartType
+```
+
+Después detuve temporalmente el servicio y comprobé su estado:
+
+```powershell
+Stop-Service -Name Spooler
+Get-Service -Name Spooler
+```
+
+El servicio quedó detenido, pero la incidencia no apareció inmediatamente en Zabbix. Esto me permitió comprobar que la monitorización no siempre registra un problema en el mismo segundo en el que sucede, ya que depende de sus intervalos de comprobación y de la configuración de las alertas.
+
+#### Detección de la incidencia
+
+Entré en **Monitorización → Problemas** y actualicé la página hasta que Zabbix registró la parada de Spooler.
+
+Los datos observados fueron:
+
+- **Equipo:** `SRV-AD01`.
+- **Servicio afectado:** `Spooler`.
+- **Hora de detección:** `13:21:28`.
+- **Estado:** `PROBLEMA`.
+
+Guardé una captura para demostrar que el fallo se había detectado desde Zabbix, sin necesidad de ejecutar Guardian manualmente.
+
+![Detección de la parada de Spooler](docs/capturas/HOSPLab_Guardian_Prueba_Spooler_Problema.png)
+
+#### Recuperación del servicio
+
+Después de guardar la evidencia, volví a iniciar el servicio desde PowerShell:
+
+```powershell
+Start-Service -Name Spooler
+```
+
+Al volver a comprobar Zabbix, la incidencia apareció como resuelta a las `13:23:28`, dos minutos después de la hora de detección.
+
+![Recuperación del servicio Spooler](docs/capturas/HOSPLab_Guardian_Prueba_Spooler_Resuelto.png)
+
+Con esta primera prueba he comprobado que Zabbix permite detectar la interrupción de un servicio de Windows y registrar cuándo vuelve a funcionar. Además, he guardado las capturas de ambos estados para incluirlas en la memoria del TFG.
+
+### Segunda prueba de monitorización: pérdida de comunicación con Windows 11
+
+Después de comprobar la monitorización de un servicio, he preparado una segunda incidencia distinta: simular que el servidor Zabbix deja de recibir información de uno de los equipos.
+
+En este caso he trabajado sobre `W11-CL01`. No he apagado Windows 11 ni detenido el servidor Ubuntu; únicamente he parado temporalmente el agente instalado en el cliente.
+
+#### Comprobación inicial del agente
+
+Desde PowerShell con permisos de administrador ejecuté:
+
+```powershell
+Get-Service -Name "Zabbix Agent 2" | Select-Object Name, Status, StartType
+```
+
+El resultado indicó que el servicio estaba en estado `Running` y tenía configurado el inicio `Automatic`. De esta manera pude confirmar que el agente estaba funcionando antes de provocar la incidencia.
+
+#### Simulación de la pérdida de comunicación
+
+Detuve temporalmente el agente con el siguiente comando:
+
+```powershell
+Stop-Service -Name "Zabbix Agent 2"
+```
+
+Después entré en Zabbix para comprobar qué ocurría. En **Recopilación de datos → Equipos**, el indicador `ZBX` correspondiente a `W11-CL01` cambió de verde a rojo.
+
+Esto confirmó que Zabbix ya estaba detectando que no podía comunicarse correctamente con el agente, aunque todavía no hubiese aparecido una alerta en el apartado de problemas.
+
+Al cabo de unos minutos entré de nuevo en **Monitorización → Problemas** y apareció la incidencia esperada:
+
+- **Equipo:** `W11-CL01`.
+- **Incidencia:** `Zabbix agent is not available (for 3m)`.
+- **Hora de detección:** `13:30:20`.
+- **Gravedad:** `Promedio`.
+- **Estado:** `PROBLEMA`.
+
+Guardé una captura de la incidencia para documentar que Zabbix registró la falta de disponibilidad del agente.
+
+![Pérdida de comunicación con Zabbix Agent 2](docs/capturas/HOSPLab_Guardian_Prueba_Agente_Problema.png)
+
+#### Recuperación de la comunicación
+
+Una vez guardada la evidencia, volví a iniciar Zabbix Agent 2 desde PowerShell:
+
+```powershell
+Start-Service -Name "Zabbix Agent 2"
+```
+
+Después revisé otra vez los apartados de Zabbix. En **Monitorización → Problemas**, la incidencia pasó a `RESUELTO` a las `13:32:20`, dos minutos después de la detección. Además, en **Recopilación de datos → Equipos**, el indicador `ZBX` volvió a mostrarse en verde.
+
+![Recuperación de Zabbix Agent 2](docs/capturas/HOSPLab_Guardian_Prueba_Agente_Resuelto.png)
+
+Esta segunda prueba me ha permitido comprobar que Zabbix puede detectar la pérdida de comunicación con un equipo aunque el sistema operativo siga encendido. También he podido verificar que la monitorización se recupera cuando el agente vuelve a estar disponible.
+
+### Resultados de las pruebas de Zabbix
+
+Después de realizar las dos incidencias controladas, estos son los resultados:
+
+| Prueba | Equipo | Incidencia simulada | Resultado |
+|---|---|---|---|
+| 01 | SRV-AD01 | Detención del servicio Spooler | Problema y recuperación detectados |
+| 02 | W11-CL01 | Detención de Zabbix Agent 2 | Pérdida de comunicación y recuperación detectadas |
+
+En total he preparado cuatro capturas, dos por prueba. Las imágenes se guardarán en `docs/capturas` con los nombres que figuran en los enlaces anteriores.
+
+Durante la revisión también aparecieron avisos de otros servicios, como `UALSVC` e `InventorySvc`. Estos avisos quedan pendientes de analizar y no los considero parte de las pruebas controladas que acabo de realizar.
+
+Con este avance ya tengo una primera parte de monitorización funcionando en el laboratorio. Guardian continúa siendo la herramienta de diagnóstico que ejecuto desde Windows 11, mientras que Zabbix me permite observar los equipos y registrar incidencias de forma continua.
+
 ## Próximos pasos
 
 Lo siguiente que quiero hacer es:
 
+- Completar la documentación de la instalación de Ubuntu Server y Zabbix con los comandos y parámetros que realmente utilicé.
+- Subir a GitHub las cuatro capturas de las dos pruebas en `docs/capturas`.
+- Revisar las alertas de `UALSVC` e `InventorySvc` para determinar si corresponden a problemas reales o a comprobaciones que debo ajustar.
 - Seguir mejorando Guardian para que los mensajes de diagnóstico sean más claros.
 - Valorar la posibilidad de generar informes en otros formatos, además de TXT.
-- Montar Ubuntu Server e instalar Zabbix.
-- Configurar la monitorización de los equipos y servicios del laboratorio.
 - Estudiar cómo relacionar los resultados de Guardian con las alertas de Zabbix.
 - Continuar documentando los avances en GitHub y en la memoria del TFG.
