@@ -770,3 +770,273 @@ El informe incluye el nombre de las incidencias, su gravedad, la fecha de detecc
 La prueba ha sido satisfactoria. Guardian v1.4 ha conseguido consultar las incidencias activas de Zabbix y mostrarlas tanto en PowerShell como en el informe TXT.
 
 Con esta integración he conseguido combinar la monitorización de Zabbix con las comprobaciones de diagnóstico de Guardian, facilitando la consulta de incidencias desde una única herramienta.
+
+
+## Integración de GLPI con Active Directory mediante LDAPS
+
+### Objetivo
+
+En esta parte del proyecto he configurado GLPI para que los usuarios del hospital virtual puedan iniciar sesión utilizando las mismas credenciales que tienen en Active Directory.
+
+Mi objetivo era que los usuarios del dominio `hosplab.local` pudieran acceder a GLPI sin necesidad de crear cuentas independientes y que pudieran registrar incidencias informáticas para que posteriormente las gestionara el departamento de informática.
+
+Para realizar esta integración he utilizado los siguientes servidores:
+
+| Servidor | Dirección IP | Función |
+|---|---|---|
+| SRV-AD01 | 10.10.10.10 | Controlador de dominio y autoridad certificadora |
+| SRV-GLPI01 | 10.10.10.40 | Servidor Ubuntu con GLPI |
+
+### Configuración inicial de LDAP
+
+Lo primero que hice fue crear una cuenta de servicio en Active Directory llamada `svc_glpi_ldap`.
+
+Esta cuenta la he utilizado para permitir que GLPI pueda consultar los usuarios existentes dentro del dominio.
+
+Después accedí a GLPI y entré en:
+
+`Configuración → Autenticación → Directorios LDAP`
+
+Aquí creé un directorio llamado `HOSPLab AD` y configuré inicialmente los siguientes parámetros:
+
+- Servidor: `10.10.10.10`
+- Puerto: `389`
+- BaseDN: `DC=hosplab,DC=local`
+- Cuenta de servicio: `svc_glpi_ldap@hosplab.local`
+- Campo de inicio de sesión: `samaccountname`
+- Campo de sincronización: `objectguid`
+
+Sin embargo, al realizar las primeras pruebas, me encontré con un problema.
+
+GLPI conseguía comunicarse con el controlador de dominio, pero no podía autenticar correctamente la cuenta de servicio.
+
+El sistema mostraba el siguiente error:
+
+`Strong(er) authentication required (8)`
+
+Después de investigar el error, comprobé que Active Directory exigía un método de autenticación más seguro.
+
+Por este motivo decidí configurar LDAPS, utilizando el puerto TCP 636, para que la comunicación entre GLPI y Active Directory estuviera cifrada mediante TLS.
+
+### Problemas encontrados al configurar LDAPS
+
+Para comprobar si LDAPS funcionaba correctamente, accedí mediante SSH al servidor Ubuntu donde tenía instalado GLPI.
+
+Desde allí ejecuté una prueba de conexión utilizando OpenSSL:
+
+    openssl s_client -connect 10.10.10.10:636 -showcerts </dev/null
+
+Aunque el servidor respondía, la conexión segura no llegaba a establecerse correctamente.
+
+Durante las comprobaciones aparecían los siguientes mensajes:
+
+- `No peer certificate available`
+- `Cipher is (NONE)`
+- `SSL handshake has read 0 bytes`
+
+Estos resultados indicaban que el controlador de dominio no estaba presentando un certificado adecuado para establecer la conexión TLS.
+
+Para intentar solucionar el problema, revisé los certificados instalados en Windows Server mediante `certlm.msc`.
+
+También realicé varias pruebas generando certificados y comprobando sus propiedades, como el nombre DNS del servidor, la clave privada y los usos permitidos.
+
+Además, revisé el Visor de eventos de Windows Server, donde encontré errores de Schannel con el identificador `36886`.
+
+Estos errores estaban relacionados con la falta de credenciales adecuadas para establecer conexiones TLS.
+
+Después de realizar estas comprobaciones, decidí instalar y configurar los servicios de certificados de Windows Server.
+
+### Instalación y configuración de los servicios de certificados
+
+Desde el controlador de dominio `SRV-AD01` accedí al Administrador del servidor.
+
+Después entré en:
+
+`Administrar → Agregar roles y características`
+
+Desde este asistente instalé y configuré los servicios de certificados de Active Directory necesarios para disponer de una autoridad certificadora dentro del laboratorio.
+
+La autoridad certificadora utilizada fue:
+
+`Hosplab-SRV-AD01-CA`
+
+Una vez configurada la infraestructura de certificados, conseguí que el controlador de dominio presentara un certificado válido para establecer conexiones LDAPS.
+
+Posteriormente exporté el certificado público de la autoridad certificadora para instalarlo en Ubuntu.
+
+Esto era necesario porque el servidor Ubuntu tenía que reconocer y confiar en la autoridad que había emitido el certificado utilizado por el controlador de dominio.
+
+### Transferencia del certificado al servidor Ubuntu
+
+Para transferir el certificado desde Windows Server al servidor Ubuntu utilicé WinSCP.
+
+Realicé la conexión mediante SFTP con los siguientes parámetros:
+
+- Dirección IP: `10.10.10.40`
+- Puerto: `22`
+- Usuario: `adminhosplab`
+
+Una vez establecida la conexión, transferí el certificado exportado a la carpeta personal del usuario de Ubuntu.
+
+Posteriormente accedí al servidor mediante SSH y comprobé el certificado utilizando OpenSSL:
+
+    openssl x509 -in ~/certificado.cer -inform PEM -noout -subject -issuer -dates
+
+Con este comando pude comprobar la información del certificado, su emisor y las fechas de validez.
+
+Después continué con su instalación dentro del almacén de certificados de confianza de Ubuntu.
+
+### Instalación del certificado en Ubuntu
+
+Para que Ubuntu reconociera la autoridad certificadora de HOSPLab, copié el certificado al directorio de certificados de confianza del sistema.
+
+Ejecuté el siguiente comando:
+
+    sudo cp ~/certificado.cer /usr/local/share/ca-certificates/hosplab-ca.crt
+
+Después actualicé el almacén de certificados:
+
+    sudo update-ca-certificates
+
+El sistema mostró el siguiente resultado:
+
+`1 added, 0 removed`
+
+Esto confirmó que el certificado se había incorporado correctamente al almacén de confianza de Ubuntu.
+
+A continuación, volví a comprobar la conexión LDAPS mediante OpenSSL:
+
+    openssl s_client \
+    -connect 10.10.10.10:636 \
+    -servername SRV-AD01.hosplab.local \
+    -verify_hostname SRV-AD01.hosplab.local \
+    -CAfile /etc/ssl/certs/ca-certificates.crt \
+    </dev/null
+
+En esta ocasión la conexión se estableció correctamente.
+
+Durante la prueba pude comprobar los siguientes resultados:
+
+- Protocolo utilizado: TLS 1.3.
+- Cifrado utilizado: `TLS_AES_256_GCM_SHA384`.
+- Nombre del servidor: `SRV-AD01.hosplab.local`.
+- Certificado reconocido por Ubuntu.
+- Verificación correcta de la cadena de confianza.
+
+El resultado más importante fue:
+
+`Verify return code: 0 (ok)`
+
+Con esto confirmé que el servidor Ubuntu podía establecer una conexión segura con Active Directory y validar correctamente el certificado presentado por el controlador de dominio.
+
+### Configuración definitiva de GLPI mediante LDAPS
+
+Una vez solucionado el problema del certificado, volví a GLPI para modificar la conexión LDAP que había creado anteriormente.
+
+Accedí a:
+
+`Configuración → Autenticación → Directorios LDAP → HOSPLab AD`
+
+En esta ocasión cambié la configuración para utilizar LDAPS.
+
+Los parámetros definitivos quedaron de la siguiente manera:
+
+| Parámetro | Configuración |
+|---|---|
+| Directorio | HOSPLab AD |
+| Servidor | ldaps://SRV-AD01.hosplab.local |
+| Puerto | 636 |
+| BaseDN | DC=hosplab,DC=local |
+| Cuenta de servicio | svc_glpi_ldap@hosplab.local |
+| Campo de inicio de sesión | samaccountname |
+| Campo de sincronización | objectguid |
+| Estado | Activo |
+
+Después de guardar los cambios utilicé la herramienta de prueba de conexión LDAP de GLPI.
+
+Esta vez todas las comprobaciones aparecieron correctamente.
+
+GLPI consiguió:
+
+1. Establecer conexión con el servidor.
+2. Comprobar la BaseDN configurada.
+3. Validar la dirección del servidor LDAP.
+4. Autenticar la cuenta de servicio.
+5. Realizar búsquedas dentro de Active Directory.
+
+En la prueba de búsqueda aparecieron 10 entradas encontradas.
+
+Con estos resultados pude confirmar que GLPI ya podía comunicarse correctamente con Active Directory mediante LDAPS.
+
+### Importación de usuarios desde Active Directory
+
+Después de comprobar que la conexión LDAPS funcionaba, continué con la importación de usuarios.
+
+Mi objetivo era utilizar directamente las cuentas que ya tenía creadas en Active Directory, en lugar de tener que crear usuarios locales independientes dentro de GLPI.
+
+Desde las opciones de administración de usuarios realicé la importación de las cuentas existentes en el dominio `hosplab.local`.
+
+Una vez finalizada, comprobé que los usuarios aparecían correctamente dentro de GLPI.
+
+Para los usuarios normales del hospital configuré el perfil `Self-Service`.
+
+Este perfil permite que los usuarios puedan:
+
+- Iniciar sesión en GLPI.
+- Registrar incidencias informáticas.
+- Consultar sus propios tickets.
+- Realizar el seguimiento de las solicitudes registradas.
+
+De esta manera los usuarios pueden utilizar el sistema de soporte sin tener permisos de administración.
+
+### Prueba de autenticación con un usuario del dominio
+
+Una vez importadas las cuentas, realicé una prueba para comprobar que los usuarios podían acceder correctamente.
+
+Para ello cerré la sesión del administrador de GLPI e inicié sesión utilizando las credenciales de una usuaria existente en Active Directory.
+
+La autenticación funcionó correctamente y pude acceder al portal de autoservicio.
+
+Desde esta pantalla aparecían las opciones para reportar problemas y consultar las incidencias del usuario.
+
+Con esta prueba confirmé que los usuarios podían iniciar sesión mediante sus credenciales de dominio y que tenían asignado el perfil correspondiente.
+
+### Prueba de creación y recepción de incidencias
+
+Después de comprobar el inicio de sesión, realicé una prueba para verificar que el sistema de gestión de incidencias funcionaba correctamente.
+
+Primero accedí a GLPI con una usuaria de Active Directory que tenía asignado el perfil `Self-Service`.
+
+Desde el portal de autoservicio seleccioné la opción:
+
+`Reportar un problema`
+
+A continuación, rellené el formulario y creé una incidencia informática de prueba.
+
+Después de enviarla, comprobé que la incidencia se había registrado correctamente y que aparecía en el apartado de tickets del usuario.
+
+Posteriormente cerré la sesión y accedí nuevamente a GLPI utilizando una cuenta de administrador.
+
+Desde el apartado de gestión de incidencias comprobé que la solicitud creada por el usuario había llegado correctamente al sistema.
+
+Comparé la incidencia desde ambas cuentas y verifiqué que correspondían al mismo ticket.
+
+De esta forma pude comprobar que el proceso funcionaba correctamente desde los dos puntos de vista: el del usuario que solicita soporte y el del administrador que recibe y gestiona la incidencia.
+
+Para dejar constancia de esta prueba, he añadido dos capturas de pantalla en el apartado de evidencias del README. En una de ellas se muestra la incidencia desde la cuenta del usuario `Self-Service` y en la otra aparece la misma incidencia desde la cuenta del administrador de GLPI.
+
+### Resultado final de la integración
+
+Después de realizar todas las configuraciones y pruebas, he conseguido integrar correctamente GLPI con Active Directory mediante LDAPS.
+
+Durante el proceso me encontré con varios problemas relacionados con la autenticación LDAP y los certificados digitales.
+
+Para solucionarlos tuve que configurar los servicios de certificados de Windows Server, exportar el certificado público de la autoridad certificadora e instalarlo en el almacén de confianza de Ubuntu.
+
+Después de realizar estos cambios conseguí establecer una conexión LDAPS segura entre ambos servidores y completar correctamente las pruebas de autenticación de GLPI.
+
+Finalmente, importé los usuarios del dominio, configuré el perfil `Self-Service` y comprobé que podían iniciar sesión utilizando sus credenciales de Active Directory.
+
+También realicé una prueba de creación de incidencias y comprobé que las solicitudes registradas por los usuarios llegaban correctamente al panel del administrador.
+
+Con esta parte del proyecto he conseguido implementar un sistema de gestión de incidencias integrado con el directorio de usuarios del hospital virtual, simulando el funcionamiento de un departamento de soporte informático dentro de un entorno hospitalario.
