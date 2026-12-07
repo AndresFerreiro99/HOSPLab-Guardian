@@ -1040,3 +1040,9 @@ Finalmente, importé los usuarios del dominio, configuré el perfil `Self-Servic
 También realicé una prueba de creación de incidencias y comprobé que las solicitudes registradas por los usuarios llegaban correctamente al panel del administrador.
 
 Con esta parte del proyecto he conseguido implementar un sistema de gestión de incidencias integrado con el directorio de usuarios del hospital virtual, simulando el funcionamiento de un departamento de soporte informático dentro de un entorno hospitalario.
+
+## Finalización del proyecto HOSPLab
+
+Con todas las configuraciones realizadas y las pruebas de funcionamiento completadas, doy por finalizada la fase de desarrollo e implementación de mi proyecto **HOSPLab**. He conseguido poner en funcionamiento los distintos servicios del hospital virtual y comprobar que cumplen los objetivos que me había marcado inicialmente.
+
+A partir de este momento, me centraré en preparar la defensa del TFG, en la que explicaré la infraestructura que he montado, las herramientas utilizadas, los problemas que he encontrado y cómo los he solucionado, además de realizar una demostración del funcionamiento del proyecto.
